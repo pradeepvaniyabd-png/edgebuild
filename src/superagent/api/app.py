@@ -14,9 +14,10 @@ from typing import Any
 
 from fastapi import Depends, FastAPI, File, HTTPException, Query, Request, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import FileResponse, JSONResponse, StreamingResponse
+from fastapi.responses import FileResponse, JSONResponse, Response, StreamingResponse
 from pydantic import BaseModel, Field
 
+from ..channels.whatsapp import MEDIA_SUFFIXES, WhatsAppBridge, read_media_token
 from ..config import Settings, get_settings
 from ..core.context import summarize_value
 from ..core.orchestrator import Platform, format_result
@@ -104,6 +105,13 @@ def create_app(platform: Platform | None = None, settings: Settings | None = Non
         raise ConfigError("refusing to listen on a non-loopback address without an API token", hint="set SAX_API_TOKEN")
     state: dict[str, Any] = {"platform": platform}
 
+    def whatsapp() -> WhatsAppBridge | None:
+        if not settings.whatsapp_enabled:
+            return None
+        if state.get("whatsapp") is None:
+            state["whatsapp"] = WhatsAppBridge(plat())
+        return state["whatsapp"]
+
     @asynccontextmanager
     async def lifespan(app: FastAPI):  # noqa: ANN202
         if state["platform"] is None:
@@ -114,7 +122,11 @@ def create_app(platform: Platform | None = None, settings: Settings | None = Non
             plat.scheduler = SchedulerService(plat)
             await plat.scheduler.start()
             state["scheduler_owned"] = True
+        if settings.whatsapp_enabled and (bridge := whatsapp()) is not None and (missing := bridge.problems()):
+            log.warning("WhatsApp is enabled but incomplete; missing: %s", ", ".join(missing))
         yield
+        if state.get("whatsapp"):
+            await state["whatsapp"].aclose()
         if state.get("scheduler_owned"):
             await plat.scheduler.stop()
         if state.get("owned"):
@@ -399,6 +411,41 @@ def create_app(platform: Platform | None = None, settings: Settings | None = Non
         return {"project_id": project_id, "status": view_["manifest"]["status"], "generations": counts, "scenes": len(scenes),
                 "images": len(view_["manifest"]["selected"].get("image", {})), "videos": len(view_["manifest"]["selected"].get("video", {})),
                 "outputs": list(view_["manifest"]["outputs"])}  # fmt: skip
+
+    # ------------------------------------------------------- WhatsApp (Twilio)
+    # These two routes are not behind the API token: Twilio cannot send one. They are protected by Twilio's request
+    # signature (webhook) and by an expiring HMAC token (media), and are rate limited like everything else.
+    @app.post("/channels/whatsapp/twilio")
+    async def whatsapp_webhook(request: Request) -> Response:
+        bridge = whatsapp()
+        empty = Response("<Response/>", media_type="application/xml")
+        if bridge is None or not bridge.configured:
+            raise HTTPException(404, "WhatsApp is not enabled")
+        wait = limiter.check(request.client.host if request.client else "twilio")
+        if wait is not None:
+            raise HTTPException(429, "rate limit exceeded", headers={"Retry-After": str(int(wait))})
+        form = {k: str(v) for k, v in (await request.form()).items()}
+        if not bridge.verify(form, request.headers.get("x-twilio-signature", "")):
+            log.warning("rejected a WhatsApp webhook with a bad signature")
+            raise HTTPException(403, "invalid signature")
+        sender = form.get("From", "")
+        if not bridge.allowed(sender):
+            log.warning("ignored a WhatsApp message from a number that is not allowed")
+            return empty  # no reply: do not confirm that the bot exists
+        reply = await bridge.handle(sender, form.get("Body", ""))
+        from xml.sax.saxutils import escape
+
+        return Response(f"<Response><Message>{escape(reply)}</Message></Response>", media_type="application/xml")
+
+    @app.get("/channels/media/{token}")
+    async def whatsapp_media(token: str) -> FileResponse:
+        relative = read_media_token(settings, token)
+        if relative is None:
+            raise HTTPException(404, "link expired or invalid")
+        resolved = plat().sandbox.resolve(relative)
+        if not resolved.is_file() or resolved.suffix.lower() not in MEDIA_SUFFIXES:
+            raise HTTPException(404, "file not found")
+        return FileResponse(resolved)
 
     # -------------------------------------------------- files and uploads
     @app.get("/api/v1/files", dependencies=guard)

@@ -121,6 +121,15 @@ async def run_doctor(platform: Any, *, frontend_dir: Path | None = None) -> list
     except Exception as exc:
         checks.append(Check("api", "FAIL", f"{type(exc).__name__}: {exc}"[:160]))
 
+    if s.whatsapp_enabled:
+        from .channels.whatsapp import WhatsAppBridge
+
+        missing = WhatsAppBridge(platform).problems()
+        checks.append(
+            Check("whatsapp", "WARN", "enabled but missing: " + ", ".join(missing), "see the WhatsApp section of the README")
+            if missing else _ok("whatsapp", f"Twilio bridge ready; {len(s.whatsapp_allowed)} allowed number(s)")
+        )  # fmt: skip
+
     ui = frontend_dir or Path(__file__).resolve().parents[2] / "frontend"
     if (ui / "dist" / "index.html").is_file():
         checks.append(_ok("frontend_build", "frontend/dist is built"))

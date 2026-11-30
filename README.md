@@ -27,6 +27,23 @@ Dev mode: `npm run dev` (proxies to port 8765).
 `doctor`, `audit`, and creative: `factory` (topic → full content package), `create-image`, `create-video`, `storyboard`, `generate-scene`, `render`, `qc`, `generation-status`, `projects`.
 Each supports `--help`.
 
+## WhatsApp (no Meta account of your own)
+
+Drive the agent from your phone through **Twilio**. Twilio's WhatsApp *sandbox* is free for personal use; you never create a Meta
+account. It needs the API on a public **HTTPS** address (a small VPS with Docker plus a domain/Caddy; not Vercel).
+
+1. Create a free Twilio account and open **Messaging → Try it out → Send a WhatsApp message** (the sandbox). Send the shown
+   `join <words>` message from your phone to the sandbox number.
+2. Put the settings from `.env.example` ("WhatsApp via Twilio") in `.env` on the VPS: your Account SID, Auth Token, the sandbox
+   number as `TWILIO_WHATSAPP_FROM`, your own number in `SAX_WHATSAPP_ALLOWED_NUMBERS`, and your HTTPS URL as `SAX_PUBLIC_BASE_URL`.
+3. In the sandbox settings, set **When a message comes in** to `https://<your-url>/channels/whatsapp/twilio` (POST).
+4. Run `super-agent doctor` (the `whatsapp` line must be PASS) and `super-agent audit`, then message the number: `help`.
+
+Send any task in plain words; progress and the finished video come back on WhatsApp. Risky or paid steps ask first: reply
+`haan` or `nahi`. `status` shows your latest job. Security: every webhook must carry a valid Twilio signature, only numbers on the
+allowlist are answered, approvals are accepted only from your allowed number, and videos leave as short-lived signed links.
+The sandbox only reaches numbers that joined it, and it is for testing; a production sender needs Twilio's WhatsApp approval.
+
 ## Autonomous video factory
 
 ```bash

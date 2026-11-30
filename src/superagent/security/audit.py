@@ -93,6 +93,14 @@ def run_audit(platform: Any, *, project_root: Path | None = None) -> list[Findin
         if s.approval_mode == "auto" else Finding("OK", "approvals", f"mode={s.approval_mode}")
     )  # fmt: skip
 
+    if s.whatsapp_enabled:
+        if not (s.public_base_url or "").startswith("https://"):
+            findings.append(Finding("HIGH", "whatsapp_https", "WhatsApp is on but SAX_PUBLIC_BASE_URL is not https", "serve the API behind HTTPS (Caddy, nginx or your host's TLS)"))
+        elif not s.whatsapp_allowed:
+            findings.append(Finding("LOW", "whatsapp_allowlist", "no allowed numbers: nobody can command the agent", "set SAX_WHATSAPP_ALLOWED_NUMBERS"))
+        else:
+            findings.append(Finding("OK", "whatsapp", f"https webhook, signature checked, {len(s.whatsapp_allowed)} allowed number(s)"))
+
     home = s.home_path
     for name in ("superagent.db", ".env"):
         target = home / name

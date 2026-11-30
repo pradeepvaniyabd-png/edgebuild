@@ -7,6 +7,7 @@ App settings use the ``SAX_`` prefix; provider credentials keep their convention
 from __future__ import annotations
 
 import os
+import re
 from functools import lru_cache
 from pathlib import Path
 from typing import Literal
@@ -87,6 +88,15 @@ class Settings(BaseSettings):
     openrouter_model: str | None = Field(None, validation_alias=_alias("OPENROUTER_MODEL"))  # unset: free models only
     gemini_api_key: SecretStr | None = Field(None, validation_alias=_alias("GEMINI_API_KEY", "GOOGLE_API_KEY"))
     gemini_model: str | None = Field(None, validation_alias=_alias("GEMINI_MODEL"))
+
+    # WhatsApp through the Twilio sandbox/number (no Meta account needed on your side).
+    whatsapp_enabled: bool = False
+    twilio_account_sid: str | None = Field(None, validation_alias=_alias("TWILIO_ACCOUNT_SID"))
+    twilio_auth_token: SecretStr | None = Field(None, validation_alias=_alias("TWILIO_AUTH_TOKEN"))
+    twilio_whatsapp_from: str | None = Field(None, validation_alias=_alias("TWILIO_WHATSAPP_FROM"))  # e.g. whatsapp:+14155238886
+    whatsapp_allowed_numbers: str = ""  # comma separated E.164 numbers; empty means nobody may command the agent
+    public_base_url: str | None = None  # https://your-vps-domain, used for the webhook signature and media links
+    media_url_ttl_seconds: int = Field(900, ge=60, le=86400)
 
     openai_api_key: SecretStr | None = Field(None, validation_alias=_alias("OPENAI_API_KEY"))
     openai_base_url: str = Field("https://api.openai.com/v1", validation_alias=_alias("OPENAI_BASE_URL"))
@@ -205,6 +215,11 @@ class Settings(BaseSettings):
     @property
     def cors_origin_list(self) -> list[str]:
         return _csv(self.cors_origins)
+
+    @property
+    def whatsapp_allowed(self) -> set[str]:
+        digits = (re.sub(r"\D", "", n) for n in self.whatsapp_allowed_numbers.split(","))
+        return {d for d in digits if d}
 
     def ensure_dirs(self) -> None:
         for path in (
